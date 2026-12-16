@@ -125,15 +125,8 @@ document.getElementById('vista-sel')?.addEventListener('change', async (ev) => {
 /* ═══════════ INÍCIO ═══════════ */
 function inicio() {
   const vazio = r.entradasMes === 0 && r.saidasMes === 0 && r.fixasPorPagar === 0;
-  if (vazio) return `
-    <section class="boasvindas cartao">
-      <h1>Comece pelo que entrou este mês</h1>
-      <p>Escreva lá em cima, do jeito que você fala: <b>recebi 3000</b>. Depois os gastos: <b>mercado 230</b>, <b>padaria 12,50</b>.
-      O Prumo separa as contas, divide o que sobra pelos dias e avisa o que vence.</p>
-      <p>Já usa o Vero? <a href="#/trazer">Traga tudo de lá</a>, sem digitar de novo.</p>
-    </section>`;
   const nDias = diasNoMes(partes(HOJE).a, partes(HOJE).m);
-  const usado = r.limiteDia ? Math.min(100, Math.round((r.gastoHoje / r.limiteDia) * 100)) : 100;
+  const usado = vazio ? 0 : r.limiteDia ? Math.min(100, Math.round((r.gastoHoje / r.limiteDia) * 100)) : 100;
   // Todas as contas fixas ainda não pagas neste mês (não só as dos próximos 7 dias): é o que soma no 'Falta pagar'.
   const contasAbertas = est.fixas.filter((f) => f.ativa !== false && !est.lancamentos.some((l) => l.fixa === f.id && mesDe(l.dia) === mesDe(HOJE) && l.dia <= HOJE)).length;
   const abertos = (/** @type {string} */ dir) => est.emprestimos.filter((e) => e.direcao === dir && e.estado !== 'perdoado' && faltaDoEmprestimo(e, est.lancamentos) > 0);
@@ -150,7 +143,7 @@ function inicio() {
       <p class="k-rot">Pode gastar hoje</p>
       <p class="k-num" data-n="sobra">${r.sobraHoje < 0 ? rs(0) : rs(r.sobraHoje)}</p>
       <div class="medidor" role="img" aria-label="${usado}% do limite de hoje usado"><i style="width:${usado}%"></i></div>
-      <p class="k-sub">${r.sobraHoje < 0 ? `Passou ${formatar(-r.sobraHoje)} do limite de hoje. Amanhã ele se ajusta sozinho.` : `Já foram ${formatar(r.gastoHoje)} dos ${rs0(r.limiteDia)}. O que sobrar passa para os próximos dias`}</p>
+      <p class="k-sub">${vazio ? 'Anote lá em cima o que entrou, do jeito que você fala: <b>recebi 3000</b>. O Prumo divide pelos dias que faltam.' : r.sobraHoje < 0 ? `Passou ${formatar(-r.sobraHoje)} do limite de hoje. Amanhã ele se ajusta sozinho.` : `Já foram ${formatar(r.gastoHoje)} dos ${rs0(r.limiteDia)}. O que sobrar passa para os próximos dias`}</p>
     </article>
     <article class="kpi">
       <p class="k-rot">Sobrou no mês</p>
@@ -185,6 +178,7 @@ function inicio() {
             : x.tipo === 'fatura' ? `<button class="b-mini" data-acao="pagar-fatura" data-id="${x.id}" data-fatura="${x.fatura}">Paguei</button>` : '<span></span>'}
         </li>`).join('')}</ul>` : '<p class="nada">Nada vence nesta semana.</p>'}
       <header class="c-topo divide"><h2>Para onde foi</h2><a href="#/painel">Ver painel</a></header>
+      ${onde.length ? '' : '<p class="nada">Nenhum gasto anotado neste mês.</p>'}
       <ul class="barras">${onde.slice(0, 3).map((x) => `
         <li><span>${esc(x.assunto)}</span><i><u style="width:${Math.max(2, Math.round((x.total / topo) * 100))}%"></u></i><b>${rs(x.total)}</b></li>`).join('')}</ul>
     </article>
@@ -214,7 +208,7 @@ function grafico() {
   /** @type {any} */ (window).__serie = { atual, passado, nomeAtual: MES[m - 1], nomeAnt, W, E, Dd, n };
   return `
     <header class="c-topo"><div><h2>Gasto do dia a dia</h2>
-      <p class="c-sub">Até hoje, ${formatar(atual[d - 1])}. Em ${nomeAnt}, no mesmo dia, eram ${formatar(mesmoDia)}: <b>${rs0(Math.abs(diff))} ${diff <= 0 ? 'a menos' : 'a mais'}</b>.</p></div>
+      <p class="c-sub">${!atual[d - 1] && !mesmoDia ? 'Os gastos do dia a dia aparecem aqui, mês contra mês, assim que você anotar.' : `Até hoje, ${formatar(atual[d - 1])}. Em ${nomeAnt}, no mesmo dia, eram ${formatar(mesmoDia)}: <b>${rs0(Math.abs(diff))} ${diff <= 0 ? 'a menos' : 'a mais'}</b>.`}</p></div>
       <ul class="legenda"><li><i class="s1"></i>${MES[m - 1]}</li><li><i class="s2"></i>${nomeAnt}</li></ul>
     </header>
     <div class="grafico" id="grafico">
@@ -648,6 +642,7 @@ function cartaoBanco() {
 /* ═══════════ SEUS DADOS ═══════════ */
 /* Os dados moram só neste aparelho (até haver sincronia). A cópia em arquivo é a garantia de quem usa: a posse é dela. */
 const COPIA_CHAVE = 'prumo.copia';
+const DIA_COPIA = /^\d{4}-\d{2}-\d{2}$/;
 /** Lembrete calmo no Início: com dados de verdade e sem cópia há 30 dias. */
 const lembrarCopia = () => { const d = diasSemCopia(); return !DEMO && eventos.length >= 30 && (d === null || d >= 30) ? ` · <a class="lembrete" href="#/dados">${d === null ? 'guarde uma cópia dos seus dados' : `última cópia há ${d} dias`}</a>` : ''; };
 const diasSemCopia = () => { const u = localStorage.getItem(COPIA_CHAVE); return u ? diferenca(u, HOJE) : null; };
@@ -678,7 +673,7 @@ function telaDados() {
 }
 async function baixarCopia() {
   const todos = await armazem.todos();
-  const texto = JSON.stringify({ app: 'prumo', formato: 1, em: HOJE, eventos: todos });
+  const texto = JSON.stringify({ app: 'prumo', formato: 1, em: HOJE, ...(localStorage.getItem(DONO_CHAVE) && { dono: localStorage.getItem(DONO_CHAVE) }), eventos: todos });
   const url = URL.createObjectURL(new Blob([texto], { type: 'application/json' }));
   const a = document.createElement('a'); a.href = url; a.download = `prumo-${HOJE}.json`;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
@@ -692,6 +687,10 @@ app.addEventListener('change', async (ev) => {
   const ok = (/** @type {any} */ e) => e && typeof e.id === 'string' && typeof e.alvo === 'string' && typeof e.entidade === 'string' && typeof e.hlc === 'string' && e.dados && typeof e.dados === 'object';
   if (!d || d.app !== 'prumo' || !Array.isArray(d.eventos)) return gravar([], 'Esse arquivo não é uma cópia do Prumo');
   const n = await armazem.adicionar(d.eventos.filter(ok));
+  // Quem restaurou de uma cópia tem uma cópia: o lembrete do Início conta a partir dela.
+  if (n && !DEMO && !localStorage.getItem(COPIA_CHAVE) && DIA_COPIA.test(d.em ?? '')) localStorage.setItem(COPIA_CHAVE, d.em);
+  // A cópia lembra de quem é o aparelho; só vale se este aparelho ainda não escolheu.
+  if (typeof d.dono === 'string' && !localStorage.getItem(DONO_CHAVE) && d.eventos.some((/** @type {any} */ e) => e?.alvo === d.dono)) localStorage.setItem(DONO_CHAVE, d.dono);
   await gravar([], n ? `${n} ${n === 1 ? 'registro voltou' : 'registros voltaram'} da cópia` : 'Tudo dessa cópia já estava aqui');
 });
 
