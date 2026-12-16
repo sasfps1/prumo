@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#F6F5F2">
+  <title>Prumo · as contas da casa</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icone.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icone-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Prumo">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="stylesheet" href="estilo.css">
+  <script>
+    // Tema antes de pintar, para não piscar: escolha guardada, ou ?tema=escuro, ou o do sistema.
+    (() => { const q = new URLSearchParams(location.search).get('tema'); const g = localStorage.getItem('prumo.tema');
+      const t = q ?? g ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'escuro' : 'claro');
+      document.documentElement.dataset.tema = t; })();
+  </script>
+</head>
+<body>
+  <div class="casca">
+    <nav class="lateral" aria-label="Seções">
+      <a class="logo" href="#/inicio" aria-label="Prumo, início">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.5v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 9.5l5.2 5.8L12 22.5l-5.2-7.2z" fill="currentColor"/></svg>
+        <span>Prumo</span>
+      </a>
+      <a class="nav" href="#/inicio" data-r="inicio"><svg viewBox="0 0 24 24"><path d="M4 11l8-6.5 8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/></svg><span>Início</span></a>
+      <a class="nav" href="#/painel" data-r="painel"><svg viewBox="0 0 24 24"><path d="M5 20V11M10 20V5M15 20v-6M20 20V9"/></svg><span>Painel</span></a>
+      <a class="nav" href="#/historico" data-r="historico"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/></svg><span>Histórico</span></a>
+      <a class="nav" href="#/contas" data-r="contas"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>Contas</span></a>
+      <a class="nav" href="#/pessoas" data-r="pessoas"><svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.2"/><path d="M3.5 19c.8-3 3-4.6 5.5-4.6s4.7 1.6 5.5 4.6"/><circle cx="17" cy="8" r="2.4"/><path d="M16 13.6c2.3 0 3.9 1.3 4.5 3.6"/></svg><span>Pessoas</span></a>
+      <div class="pe">
+        <a class="nav fino" href="#/dados" data-r="dados"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg><span>Seus dados</span></a>
+        <button id="tema" type="button" class="nav fino"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><span>Tema escuro</span></button>
+        <div class="casa-de"><b id="casa-nome">Casa</b><small id="casa-sub">neste aparelho</small></div>
+      </div>
+    </nav>
+
+    <div class="area">
+      <header class="barra">
+        <form id="anotar" class="anotar" autocomplete="off">
+          <svg class="mais" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <input id="frase" name="frase" aria-label="Anotar" placeholder="Anote como você fala: padaria 12,50 · recebi 3000 · paguei a luz" enterkeyhint="done">
+          <kbd>Ctrl K</kbd>
+          <div id="previa" class="previa" hidden></div>
+        </form>
+        <label class="vista" id="vista" hidden><span>Números de</span><select id="vista-sel" aria-label="Ver os números de"></select></label>
+        <p class="data" id="data-hoje"></p>
+      </header>
+      <main id="app" aria-live="polite"><p class="carregando">Abrindo…</p></main>
+    </div>
+  </div>
+
+  <div id="aviso" class="aviso" role="status" hidden>
+    <span id="aviso-texto"></span>
+    <button id="desfazer" type="button">Desfazer</button>
+  </div>
+
+  <script type="module" src="src/ui/app.js"></script>
+</body>
+</html>
