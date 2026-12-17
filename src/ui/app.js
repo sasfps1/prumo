@@ -1133,8 +1133,9 @@ function assuntosDe(tipo) {
 }
 /** @param {string} tipo @param {string} [atual] */
 function chipsAssunto(tipo, atual) {
-  let lista = assuntosDe(tipo).slice(0, 8);
-  if (!lista.length) lista = tipo === 'entrada' ? ['Salário', 'Trabalho', 'Venda', 'Presente'] : ['Mercado', 'Alimentação', 'Transporte', 'Moradia', 'Saúde', 'Lazer'];
+  // Os mais usados primeiro; com pouco histórico, os comuns completam (até 8), para não sobrar um botão só.
+  const comuns = tipo === 'entrada' ? ['Salário', 'Trabalho', 'Venda', 'Presente'] : ['Mercado', 'Alimentação', 'Transporte', 'Moradia', 'Saúde', 'Lazer'];
+  let lista = [...new Set([...assuntosDe(tipo), ...comuns])].slice(0, 8);
   if (atual && !lista.includes(atual)) lista = [atual, ...lista];
   return lista.map((c) => opcao('categoria', c, c, c === atual)).join('');
 }
@@ -1177,7 +1178,7 @@ function folhaLanc(l) {
     if (!l) {
       const quando2 = dia === HOJE ? '' : ` em ${comAno(dia)}`;
       await gravar(A.lancar(cx, { tipo: tipoN, valor, dia, categoria, nota, cartao, parcelas: parcelas > 1 ? parcelas : undefined, quem: quem ?? undefined }),
-        `${tipoN === 'entrada' ? 'Entrada' : 'Gasto'} de ${formatar(valor)} anotado${quando2}`);
+        `${tipoN === 'entrada' ? `Entrada de ${formatar(valor)} anotada` : `Gasto de ${formatar(valor)} anotado`}${quando2}`);
       return;
     }
     /** @type {Record<string, unknown>} */
