@@ -1,6 +1,6 @@
 // Prumo: abre sem internet. Guarda a casca do app no aparelho; os DADOS nunca passam por aqui (moram no IndexedDB).
 // Ao publicar uma versão nova, subir VERSAO: o aparelho baixa a casca nova e apaga a velha.
-const VERSAO = 'prumo-4';
+const VERSAO = 'prumo-5';
 const CASCA = [
   './', 'index.html', 'estilo.css', 'manifest.webmanifest', 'icone.svg', 'icone-192.png', 'icone-512.png',
   'src/ui/app.js', 'src/ui/demo.js',

@@ -10,7 +10,7 @@ import { estadoDe, historico } from '../dados/eventos.js';
 import * as A from '../dados/acoes.js';
 import { calcular, assuntos, mesmaCoisa, acumuladoDoMes, faltaDoEmprestimo, resumoEntre, caixinhas, conferencia, previsao, faturas, dividir, cobertura, doTrabalho, porQuem, movimentos, daVista } from '../nucleo/calculo.js';
 import { diaLocal, partes, somarDias, diasNoMes, diferenca, mesDe } from '../nucleo/datas.js';
-import { formatar, somar, lerValor } from '../nucleo/dinheiro.js';
+import { formatar as fmt, somar, lerValor } from '../nucleo/dinheiro.js';
 import { lerFrase } from '../nucleo/frase.js';
 import { semearDemo } from './demo.js';
 import { lerCopiaVero, eventosDaCopia, jaTrazidos } from '../dados/importar-vero.js';
@@ -18,6 +18,13 @@ import { lerCopiaVero, eventosDaCopia, jaTrazidos } from '../dados/importar-vero
 const qs = new URLSearchParams(location.search);
 const HOJE = qs.get('hoje') ?? diaLocal();
 const DEMO = qs.has('demo');
+const VERSAO = 'prumo-5';
+/* Esconder os valores (o olho): só neste aparelho. Escondido, todo dinheiro da tela vira "R$ ••••". */
+let OCULTO = localStorage.getItem('prumo.oculto') === '1';
+const formatar = (/** @type {number} */ v) => (OCULTO ? 'R$ ••••' : fmt(v));
+/* A folga do limite do dia (financas-da-casa §1): 10% de fábrica; a pessoa escolhe de 0 a 20% em Ajustes. */
+const FOLGAS = [0, 5, 10, 15, 20];
+const folga = () => { const g = localStorage.getItem('prumo.folga'); return g !== null && FOLGAS.includes(Number(g)) ? Number(g) : 10; };
 
 function aparelho() {
   let id = localStorage.getItem('prumo.aparelho');
@@ -56,6 +63,7 @@ function quando(/** @type {string} */ d) {
 const esc = (/** @type {unknown} */ s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 /** Dinheiro com centavos esmaecidos. */
 function rs(/** @type {number} */ v, sinal = false) {
+  if (OCULTO) return '<span class="rs">R$ ••••</span>';
   const t = formatar(Math.abs(v)); const i = t.lastIndexOf(',');
   const s = v < 0 ? '−' : sinal && v > 0 ? '+' : '';
   return `<span class="rs">${s}${t.slice(0, i)}<span class="ct">${t.slice(i)}</span></span>`;
@@ -79,7 +87,7 @@ async function carregar() {
   eventos = await armazem.todos(); estTodo = estadoDe(eventos);
   const v = localStorage.getItem(VISTA_CHAVE) ?? 'todos';
   VISTA = estTodo.membros.length && (v === 'casa' || estTodo.membros.some((m) => m.id === v)) ? v : 'todos';
-  est = daVista(estTodo, VISTA); r = calcular(est, HOJE);
+  est = daVista(estTodo, VISTA); r = calcular(est, HOJE, { folgaPct: folga() });
   // Fatura do cartão é paga com dinheiro da casa: numa carteira só, ela não aparece como "por pagar".
   if (VISTA !== 'todos') r.proximos = r.proximos.filter((x) => x.tipo !== 'fatura');
 }
@@ -96,8 +104,9 @@ const app = /** @type {HTMLElement} */ (document.getElementById('app'));
 async function desenhar() {
   await carregar();
   const { nome, p } = rota();
-  for (const a of document.querySelectorAll('.lateral .nav[data-r]')) a.toggleAttribute('aria-current', a.getAttribute('data-r') === nome);
-  const telas = { inicio, painel, historico: telaHistorico, contas, pessoas, trazer: telaTrazer, dados: telaDados };
+  const nav = nome === 'dados' ? 'ajustes' : nome;
+  for (const a of document.querySelectorAll('.lateral .nav[data-r]')) a.toggleAttribute('aria-current', a.getAttribute('data-r') === nav);
+  const telas = { inicio, painel, historico: telaHistorico, contas, pessoas, trazer: telaTrazer, dados: telaAjustes, ajustes: telaAjustes };
   app.innerHTML = (telas[/** @type {keyof typeof telas} */ (nome)] ?? inicio)(p);
   app.dataset.tela = nome;
   seletorVista();
@@ -143,7 +152,7 @@ function inicio() {
       <p class="k-rot">Pode gastar hoje</p>
       <p class="k-num" data-n="sobra">${r.sobraHoje < 0 ? rs(0) : rs(r.sobraHoje)}</p>
       <div class="medidor" role="img" aria-label="${usado}% do limite de hoje usado"><i style="width:${usado}%"></i></div>
-      <p class="k-sub">${vazio ? 'Anote lá em cima o que entrou, do jeito que você fala: <b>recebi 3000</b>. O Prumo divide pelos dias que faltam.' : r.sobraHoje < 0 ? `Passou ${formatar(-r.sobraHoje)} do limite de hoje. Amanhã ele se ajusta sozinho.` : `Já foram ${formatar(r.gastoHoje)} dos ${rs0(r.limiteDia)}. O que sobrar passa para os próximos dias`}</p>
+      <p class="k-sub">${vazio ? 'Toque em <b>+ Anotar</b> e ponha o que entrou, ou escreva lá em cima: <b>recebi 3000</b>. O Prumo divide pelos dias que faltam.' : r.sobraHoje < 0 ? `Passou ${formatar(-r.sobraHoje)} do limite de hoje. Amanhã ele se ajusta sozinho.` : `Já foram ${formatar(r.gastoHoje)} dos ${rs0(r.limiteDia)}. O que sobrar passa para os próximos dias`}</p>
     </article>
     <article class="kpi">
       <p class="k-rot">Sobrou no mês</p>
@@ -182,7 +191,19 @@ function inicio() {
       <ul class="barras">${onde.slice(0, 3).map((x) => `
         <li><span>${esc(x.assunto)}</span><i><u style="width:${Math.max(2, Math.round((x.total / topo) * 100))}%"></u></i><b>${rs(x.total)}</b></li>`).join('')}</ul>
     </article>
-  </section>`;
+  </section>
+  ${cartaoUltimos()}`;
+}
+
+/* Os últimos registros: tocar num deles abre a folha de corrigir. */
+function cartaoUltimos() {
+  const ult = est.lancamentos.filter((l) => l.dia <= HOJE)
+    .sort((a, b) => b.dia.localeCompare(a.dia) || String(/** @type {any} */ (b)._hlc ?? '').localeCompare(String(/** @type {any} */ (a)._hlc ?? ''))).slice(0, 5);
+  return `<article class="cartao ultimos">
+    <header class="c-topo"><h2>Últimos registros</h2><a href="#/historico">Ver todos</a></header>
+    ${ult.length ? `<div class="lista-ult">${ult.map((l) => linhaLanc(l)).join('')}</div><p class="rodape">Toque num registro para corrigir ou apagar.</p>`
+      : '<p class="nada">Nada anotado ainda. Toque em <b>+ Anotar</b> para pôr o primeiro.</p>'}
+  </article>`;
 }
 
 /* Gráfico: gasto do dia a dia acumulado, este mês × mês passado. Uma escala só; legenda + rótulo direto. */
@@ -420,7 +441,7 @@ function linhaLanc(l, sel = '') {
     : l.natureza === 'guardado' ? 'caixinha · não é gasto' : l.natureza === 'ajuste' ? 'acerto com o banco'
     : l.cartao ? `${esc(cart)} · ${l.parcelas ? `${l.parcelas}× de ${formatar(dividir(l.valor, l.parcelas)[0])}` : 'à vista no cartão'}` : esc(l.categoria ?? '');
   const p = rota().p; p.set('id', l.id);
-  return `<a class="lanc ${sel === l.id ? 'sel' : ''}" href="#/historico?${p}">
+  return `<a class="lanc ${sel === l.id ? 'sel' : ''}" href="#/historico?${p}" data-lanc="${esc(/** @type {any} */ (l).parcelaDe ?? l.id)}">
     <span class="ic ${l.tipo === 'entrada' ? 'ic-receber' : ''}">${inicial(l.categoria ?? descricao(l))}</span>
     <span class="l-o"><b>${esc(descricao(l))}</b><small>${sub}${est.membros.length ? ` · ${esc(nomeQuem(quemDe(l)))}` : ''}</small></span>
     <span class="l-v ${l.tipo === 'entrada' ? 'entra' : ''}">${rs(l.tipo === 'entrada' ? l.valor : -l.valor, true)}</span>
@@ -457,7 +478,7 @@ function telaHistorico(p) {
     <label class="busca"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
       <input id="busca" value="${esc(q)}" placeholder="Procure: óleo, padaria, aluguel, Beto…" aria-label="Procurar no histórico"></label>
     <div class="chips">${chip('mes', 'Este mês')}${chip('3m', '3 meses')}${chip('tudo', 'Tudo')}</div>
-    <a class="b-sec trazer-link" href="#/dados">Seus dados</a>
+    <a class="b-sec trazer-link" href="#/ajustes">Seus dados</a>
   </div>`}
   <section class="grade-hist">
     <div class="cartao lista-hist">${[...porDia].map(([d, ls]) => `
@@ -493,7 +514,7 @@ function detalhe(l) {
       <div class="quem-chips">${[...est.membros.map((m) => m.id), 'casa'].map((q) => `<button class="chip ${quemDe(l) === q ? 'on' : ''}" data-acao="quem" data-id="${l.id}" data-quem="${q}">${esc(nomeQuem(q))}</button>`).join('')}</div>` : ''}
     <h3 class="d-sec">Rastro</h3>
     <ul class="rastro">${rastro.map((e, i) => `<li><span>${e.mudou.apagado ? 'Apagado' : e.mudou.apagado === false ? 'Recuperado' : i === 0 ? 'Anotado' : 'Mudado'} por ${e.autor === cx.autor ? 'você' : esc(e.autor)}</span><small>${hora(e.hlc)}</small></li>`).join('')}</ul>
-    <div class="d-acoes"><button class="b-sec" data-acao="apagar" data-id="${l.id}">Apagar</button></div>
+    <div class="d-acoes"><button class="b-prim" data-acao="corrigir" data-id="${l.id}">Corrigir</button><button class="b-sec" data-acao="apagar" data-id="${l.id}">Apagar</button></div>
   </aside>`;
 }
 
@@ -515,7 +536,9 @@ function contas() {
   </section>
   ${cartaoCobrir()}
   <article class="cartao">
-    <table class="tabela">
+    <header class="c-topo"><div><h2>Contas fixas</h2><p class="c-sub">Toque no nome de uma conta para mudar ou apagar.</p></div><button class="b-prim" data-acao="nova-fixa" data-n="nova-fixa">+ Nova conta</button></header>
+    ${fixas.length ? '' : '<p class="nada">Nenhuma conta fixa ainda. Aluguel, luz, internet: ponha uma vez e o Prumo desconta todo mês.</p>'}
+    <table class="tabela"${fixas.length ? '' : ' hidden'}>
       <thead><tr><th>Conta</th><th>Vence</th><th>Situação</th>${meses.map((ms) => `<th class="num">${MES[Number(ms.slice(5)) - 1].slice(0, 3)}</th>`).join('')}<th></th></tr></thead>
       <tbody>${fixas.map((f) => {
         const venc = `${HOJE.slice(0, 8)}${String(Math.min(f.diaVence, diasNoMes(partes(HOJE).a, partes(HOJE).m))).padStart(2, '0')}`;
@@ -525,7 +548,7 @@ function contas() {
           : n < 0 ? `<span class="selo forte">Venceu ${quando(venc)}</span>`
           : n <= 3 ? `<span class="selo perto">Vence ${quando(venc)}</span>` : `<span class="selo">Vence ${curto(venc)}</span>`;
         return `<tr>
-          <td><div class="t-nome"><span class="ic">${inicial(f.nome)}</span><b>${esc(f.nome)}</b></div></td>
+          <td><button class="t-nome t-nome-b" data-acao="editar-fixa" data-id="${f.id}" aria-label="Mudar a conta ${esc(f.nome)}"><span class="ic">${inicial(f.nome)}</span><b>${esc(f.nome)}</b></button></td>
           <td>todo dia ${f.diaVence}</td><td>${sit}</td>
           ${meses.map((ms) => { const ls = pagoNoMes(f.id, ms); return `<td class="num">${ls.length ? rs(somar(ls.map((l) => l.valor))) : ms === mes ? `<span class="previsto">${rs(f.valor)}</span>` : '—'}</td>`; }).join('')}
           <td class="acao">${paga ? '' : `<button class="b-mini" data-acao="pagar" data-id="${f.id}">Paguei</button>`}</td>
@@ -646,39 +669,75 @@ const DIA_COPIA = /^\d{4}-\d{2}-\d{2}$/;
 /** Lembrete calmo no Início: com dados de verdade e sem cópia há 30 dias. */
 const lembrarCopia = () => { const d = diasSemCopia(); return !DEMO && eventos.length >= 30 && (d === null || d >= 30) ? ` · <a class="lembrete" href="#/dados">${d === null ? 'guarde uma cópia dos seus dados' : `última cópia há ${d} dias`}</a>` : ''; };
 const diasSemCopia = () => { const u = localStorage.getItem(COPIA_CHAVE); return u ? diferenca(u, HOJE) : null; };
-function telaDados() {
+/* ═══════════ AJUSTES ═══════════
+   Tudo o que se escolhe uma vez: de quem é o aparelho, aparência, esconder valores, a folga do limite e os dados.
+   Fica neste aparelho (até haver sincronia); os registros da casa não mudam com nada daqui. */
+function telaAjustes() {
   const u = localStorage.getItem(COPIA_CHAVE);
-  const escuro = document.documentElement.dataset.tema === 'escuro';
-  return `<h1 class="titulo-tela">Seus dados <small>tudo mora neste aparelho; a cópia é sua</small></h1>
+  const tema = localStorage.getItem('prumo.tema') ?? 'auto';
+  const d = dono(); const fp = folga();
+  const ch = (/** @type {boolean} */ on, /** @type {string} */ attrs, /** @type {string} */ t) => `<button class="chip ${on ? 'on' : ''}" ${attrs} aria-pressed="${on}">${t}</button>`;
+  return `<h1 class="titulo-tela">Ajustes <small>valem para este aparelho</small></h1>
   <section class="grade-dados">
     <article class="cartao">
+      <h2>Este aparelho</h2>
+      <p class="c-sub">${estTodo.membros.length ? `O que você anota aqui sai, de começo, como de <b>${d ? esc(d.nome) : 'dinheiro da casa'}</b>. Na folha de anotar dá para trocar.` : 'Se mais de uma pessoa usa o dinheiro da casa, ponha os nomes em <a href="#/pessoas">Pessoas</a>.'}</p>
+      ${estTodo.membros.length ? `<div class="chips">${estTodo.membros.map((m) => ch(d?.id === m.id, `data-acao="dono" data-id="${m.id}"`, esc(m.nome))).join('')}${ch(!d, 'data-acao="dono" data-id=""', 'Da casa')}</div>` : ''}
+      <h3 class="a-sub">Esconder os valores</h3>
+      <p class="c-sub">Para abrir o app perto de outras pessoas. Os números viram R$ ••••.</p>
+      <div class="chips">${ch(!OCULTO, 'data-acao="olho" data-v="0"', 'Mostrar')}${ch(OCULTO, 'data-acao="olho" data-v="1"', 'Esconder')}</div>
+    </article>
+    <article class="cartao">
+      <h2>Aparência</h2>
+      <p class="c-sub">Automático segue o celular: claro de dia, escuro se ele estiver no escuro.</p>
+      <div class="chips">${ch(tema === 'auto', 'data-acao="tema-escolher" data-v="auto"', 'Automático')}${ch(tema === 'claro', 'data-acao="tema-escolher" data-v="claro"', 'Claro')}${ch(tema === 'escuro', 'data-acao="tema-escolher" data-v="escuro"', 'Escuro')}</div>
+      <h3 class="a-sub">Folga do limite do dia</h3>
+      <p class="c-sub">Antes de dividir o que sobrou pelos dias, o Prumo guarda uma folga para o imprevisto. Hoje: <b data-n="folga">${fp}%</b>.</p>
+      <div class="chips">${FOLGAS.map((n) => ch(fp === n, `data-acao="folga" data-v="${n}"`, `${n}%`)).join('')}</div>
+    </article>
+    <article class="cartao">
+      <h2>Contas, cartões e pessoas</h2>
+      <p class="c-sub">Conta fixa e cartão de crédito moram em Contas; empréstimos e quem mora na casa, em Pessoas.</p>
+      <div class="t-acoes"><button class="b-sec" data-acao="nova-fixa">+ Nova conta fixa</button><a class="b-sec" href="#/contas">Ver contas e cartões</a><a class="b-sec" href="#/pessoas">Ver pessoas</a></div>
+    </article>
+    <article class="cartao">
       <h2>Cópia de tudo</h2>
-      <p class="c-sub">${u ? `Última cópia em ${comAno(u)}.` : 'Nenhuma cópia ainda.'} Se o celular quebrar ou o navegador limpar os dados, é com ela que você traz tudo de volta. Guarde no Drive ou mande para você no WhatsApp.</p>
+      <p class="c-sub">${u ? `Última cópia em ${comAno(u)}.` : 'Nenhuma cópia ainda.'} Tudo mora neste aparelho. Se o celular quebrar ou o navegador limpar os dados, é com a cópia que tudo volta. Guarde no Drive ou mande para você no WhatsApp.</p>
       <div class="t-acoes"><button class="b-prim" data-acao="baixar-copia" data-n="baixar-copia">Guardar uma cópia</button>
         <label class="b-sec escolher">Restaurar uma cópia<input type="file" id="arquivo-copia" accept=".json,application/json" hidden></label></div>
       <p class="rodape-c">Restaurar só acrescenta o que falta. Nada é apagado nem trocado.</p>
     </article>
     <article class="cartao">
-      <h2>Vindo do Vero?</h2>
-      <p class="c-sub">Traga tudo o que você anotou lá, com as carteiras de cada pessoa, sem digitar de novo.</p>
-      <div class="t-acoes"><a class="b-sec" href="#/trazer">Trazer do Vero</a></div>
+      <h2>Planilha e Vero</h2>
+      <p class="c-sub">A planilha abre no Excel ou no Google Planilhas, com todos os registros. Vindo do Vero, traga o que você anotou lá sem digitar de novo.</p>
+      <div class="t-acoes"><button class="b-sec" data-acao="baixar-planilha">Baixar planilha</button><a class="b-sec" href="#/trazer">Trazer do Vero</a></div>
     </article>
     <article class="cartao">
-      <h2>Este aparelho</h2>
-      <p class="c-sub">${est.membros.length ? (dono() ? `O que você anota aqui sai como de <b>${esc(/** @type {any} */ (dono()).nome)}</b>. Para trocar, vá em <a href="#/pessoas">Pessoas</a>.` : 'Diga de quem é este aparelho em <a href="#/pessoas">Pessoas</a>.') : 'Ponha quem mora na casa em <a href="#/pessoas">Pessoas</a> para separar as carteiras.'}</p>
-      <div class="t-acoes"><button class="b-sec" data-acao="tema-tela">${escuro ? 'Usar tema claro' : 'Usar tema escuro'}</button></div>
-      <p class="rodape-c">Para abrir como aplicativo: no Chrome do Android, menu ⋮ e "Instalar app"; no iPhone, Safari, Compartilhar e "Adicionar à Tela de Início".</p>
+      <h2>Instalar</h2>
+      <p class="c-sub">No iPhone: Safari, Compartilhar e "Adicionar à Tela de Início". No Android: Chrome, menu ⋮ e "Instalar app". Depois, abra sempre pelo ícone.</p>
+      <p class="rodape-c">Versão ${VERSAO}</p>
     </article>
   </section>`;
 }
+/** Baixa um arquivo gerado aqui mesmo. @param {string} nome @param {string} texto @param {string} tipo */
+function baixar(nome, texto, tipo) {
+  const url = URL.createObjectURL(new Blob([texto], { type: tipo }));
+  const a = document.createElement('a'); a.href = url; a.download = nome;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
 async function baixarCopia() {
   const todos = await armazem.todos();
-  const texto = JSON.stringify({ app: 'prumo', formato: 1, em: HOJE, ...(localStorage.getItem(DONO_CHAVE) && { dono: localStorage.getItem(DONO_CHAVE) }), eventos: todos });
-  const url = URL.createObjectURL(new Blob([texto], { type: 'application/json' }));
-  const a = document.createElement('a'); a.href = url; a.download = `prumo-${HOJE}.json`;
-  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+  baixar(`prumo-${HOJE}.json`, JSON.stringify({ app: 'prumo', formato: 1, em: HOJE, ...(localStorage.getItem(DONO_CHAVE) && { dono: localStorage.getItem(DONO_CHAVE) }), eventos: todos }), 'application/json');
   if (!DEMO) localStorage.setItem(COPIA_CHAVE, HOJE);
   await gravar([], `Cópia guardada: ${todos.length} registros no arquivo prumo-${HOJE}.json`);
+}
+/* Planilha (ponto e vírgula, como o Excel brasileiro abre). Célula que começa com = + - @ ganha um ' na frente, para não virar fórmula. */
+async function baixarPlanilha() {
+  const cel = (/** @type {unknown} */ v) => { const t0 = String(v ?? ''); const t = /^[=+\-@]/.test(t0) ? `'${t0}` : t0; return /[;"\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const ls = [...estTodo.lancamentos].sort((a, b) => a.dia.localeCompare(b.dia));
+  const linhas = [['data', 'tipo', 'valor', 'assunto', 'o que foi', 'de quem'], ...ls.map((l) => [l.dia, l.tipo === 'entrada' ? 'entrada' : 'saída', fmt(l.valor).replace(/^R\$\s?/, ''), l.categoria ?? '', descricao(l) === l.categoria ? '' : descricao(l), nomeQuem(quemDe(l))])];
+  baixar(`prumo-planilha-${HOJE}.csv`, `﻿${linhas.map((x) => x.map(cel).join(';')).join('\r\n')}`, 'text/csv');
+  await gravar([], `Planilha baixada: ${ls.length} registros`);
 }
 app.addEventListener('change', async (ev) => {
   const campo = /** @type {HTMLInputElement} */ (ev.target);
@@ -769,16 +828,17 @@ function pessoas() {
   const cartao = (/** @type {{e:any, falta:number}} */ { e, falta }) => {
     const pago = e.valor - falta; const pct = Math.round((pago / e.valor) * 100);
     const eu = e.direcao === 'emprestei';
-    const zap = `https://wa.me/?text=${encodeURIComponent(`Oi ${e.pessoa}, tudo bem? Passando para lembrar dos ${formatar(falta)} que combinamos${e.prometidoPara ? ` para ${curto(e.prometidoPara)}` : ''}. Sem pressa, é só para a gente não esquecer.`)}`;
+    const zap = `https://wa.me/?text=${encodeURIComponent(`Oi ${e.pessoa}, tudo bem? Passando para lembrar dos ${fmt(falta)} que combinamos${e.prometidoPara ? ` para ${curto(e.prometidoPara)}` : ''}. Sem pressa, é só para a gente não esquecer.`)}`;
     return `<article class="cartao pessoa">
       <header><span class="avatar">${inicial(e.pessoa)}</span><div><h3>${esc(e.pessoa)}</h3><small>${eu ? 'te deve' : 'você deve'} · desde ${comAno(e.dia)}</small></div>
         <p class="p-v ${eu ? 'entra' : ''}">${rs(falta)}</p></header>
       <div class="medidor"><i style="width:${pct}%"></i></div>
       <p class="p-info">${pago ? `${eu ? 'Já devolveu' : 'Você já devolveu'} ${formatar(pago)} de ${formatar(e.valor)}.` : `${formatar(e.valor)} no total, nada devolvido ainda.`}${e.prometidoPara ? ` Combinado para <b>${curto(e.prometidoPara)}</b>${quando(e.prometidoPara) !== curto(e.prometidoPara) ? ` (${quando(e.prometidoPara)})` : ''}.` : ''}</p>
       <div class="p-acoes">
-        <button class="b-prim" data-acao="frase" data-frase="${esc(eu ? `${e.pessoa} devolveu ` : `devolvi ${e.pessoa} `)}">${eu ? 'Recebi' : 'Devolvi'}</button>
+        <button class="b-prim" data-acao="devolucao" data-id="${e.id}">${eu ? 'Recebi' : 'Devolvi'}</button>
         ${eu ? `<a class="b-sec" href="${zap}" target="_blank" rel="noopener">Lembrar no WhatsApp</a>
         <button class="b-sec" data-acao="perdoar" data-id="${e.id}">Deixa pra lá</button>` : ''}
+        <button class="b-mini fraco" data-acao="editar-emp" data-id="${e.id}">Mudar</button>
       </div>
     </article>`;
   };
@@ -788,9 +848,9 @@ function pessoas() {
   <h1 class="titulo-tela">Pessoas <small>quem mora na casa, e o que emprestou ou pegou emprestado</small></h1>
   ${cartaoCasa()}
   <section class="grade-pessoas">
-    <div class="coluna"><h2 class="sec">Te devem <span>${rs(r.aReceber)}</span></h2>${receber.map(cartao).join('') || '<p class="nada">Ninguém te deve agora.</p>'}
+    <div class="coluna"><h2 class="sec">Te devem <span>${rs(r.aReceber)}</span></h2><button class="b-sec b-largo" data-acao="novo-emp" data-dir="emprestei" data-n="emprestei">+ Emprestei para alguém</button>${receber.map(cartao).join('') || '<p class="nada">Ninguém te deve agora.</p>'}
       <p class="nota-lado">O que te devem não entra no que sobrou. Quando voltar, entra.</p></div>
-    <div class="coluna"><h2 class="sec">Você deve <span>${rs(somar(devo.map((x) => x.falta)))}</span></h2>${devo.map(cartao).join('') || '<p class="nada">Você não deve a ninguém.</p>'}
+    <div class="coluna"><h2 class="sec">Você deve <span>${rs(somar(devo.map((x) => x.falta)))}</span></h2><button class="b-sec b-largo" data-acao="novo-emp" data-dir="peguei" data-n="peguei">+ Peguei emprestado</button>${devo.map(cartao).join('') || '<p class="nada">Você não deve a ninguém.</p>'}
       ${fechados.length ? `<h2 class="sec menor">Resolvidos</h2><ul class="lista">${fechados.map(({ e }) => `
         <li><span class="ic">${inicial(e.pessoa)}</span><span class="l-o"><b>${esc(e.pessoa)}</b><small>${e.estado === 'perdoado' ? 'deixado pra lá' : 'quitado'} · ${comAno(e.dia)}</small></span><span class="l-v">${rs(e.valor)}</span><span></span></li>`).join('')}</ul>` : ''}
     </div>
@@ -904,6 +964,31 @@ app.addEventListener('click', async (ev) => {
     await baixarCopia();
   } else if (acao === 'tema-tela') {
     botaoTema.click(); await desenhar();
+  } else if (acao === 'corrigir') {
+    const l = estTodo.lancamentos.find((x) => x.id === id); if (l) folhaLanc(l);
+  } else if (acao === 'nova-fixa') {
+    folhaFixa();
+  } else if (acao === 'editar-fixa') {
+    const f = estTodo.fixas.find((x) => x.id === id); if (f) folhaFixa(f);
+  } else if (acao === 'novo-emp') {
+    folhaEmp(b.getAttribute('data-dir') === 'peguei' ? 'peguei' : 'emprestei');
+  } else if (acao === 'editar-emp') {
+    const e = estTodo.emprestimos.find((x) => x.id === id); if (e) folhaEmp(e.direcao, e);
+  } else if (acao === 'devolucao') {
+    const e = estTodo.emprestimos.find((x) => x.id === id); if (e) folhaDevolucao(e);
+  } else if (acao === 'olho') {
+    await esconder(b.getAttribute('data-v') === '1');
+  } else if (acao === 'tema-escolher') {
+    const v = b.getAttribute('data-v') ?? 'auto';
+    if (v === 'auto') localStorage.removeItem('prumo.tema'); else localStorage.setItem('prumo.tema', v);
+    document.documentElement.dataset.tema = v === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'escuro' : 'claro') : v;
+    rotuloTema(); await desenhar();
+  } else if (acao === 'folga') {
+    const n = Number(b.getAttribute('data-v')); if (!FOLGAS.includes(n)) return;
+    const antes = folga(); localStorage.setItem('prumo.folga', String(n));
+    await gravar([], `Folga do limite: ${n}%. O "Pode gastar hoje" já mudou`, () => { localStorage.setItem('prumo.folga', String(antes)); return []; });
+  } else if (acao === 'baixar-planilha') {
+    await baixarPlanilha();
   }
 });
 app.addEventListener('submit', async (ev) => {
@@ -964,6 +1049,249 @@ app.addEventListener('input', (ev) => {
     const n = /** @type {HTMLInputElement} */ (document.getElementById('busca')); n.focus(); n.setSelectionRange(n.value.length, n.value.length);
   }, 220);
 });
+
+/* ═══════════ FOLHAS: anotar, corrigir, conta fixa, empréstimo ═══════════
+   Uma folha só (o <dialog id="folha">), preenchida por cada gesto. Anotar cabe numa tela e em poucos segundos
+   (financas-da-casa §5): valor, Saiu/Entrou, assunto em um toque, o dia. O resto é opcional. Tudo se desfaz. */
+const dlg = /** @type {HTMLDialogElement} */ (document.getElementById('folha'));
+const dlgForm = /** @type {HTMLFormElement} */ (document.getElementById('folha-form'));
+/** @typedef {(d: FormData, botao: string) => Promise<boolean|void>} AoGuardar */
+/** @type {AoGuardar} */
+let folhaOk = async () => true;
+/** @param {string} titulo @param {string} corpo @param {string} pe @param {AoGuardar} ok */
+function abrirFolha(titulo, corpo, pe, ok) {
+  /** @type {HTMLElement} */ (document.getElementById('folha-tit')).textContent = titulo;
+  /** @type {HTMLElement} */ (document.getElementById('folha-corpo')).innerHTML = `${corpo}<p id="folha-erro" class="f-erro" role="alert" hidden></p>`;
+  /** @type {HTMLElement} */ (document.getElementById('folha-pe')).innerHTML = pe;
+  folhaOk = ok;
+  if (!dlg.open) dlg.showModal();
+  marcarDias();
+  /** @type {HTMLElement|null} */ (dlg.querySelector('[data-foco]'))?.focus();
+}
+const fecharFolha = () => { if (dlg.open) dlg.close(); };
+/** Mostra o que falta e treme o campo. Devolve false para a folha ficar aberta. @param {string} texto @param {string} [nome] */
+function faltaNaFolha(texto, nome) {
+  const p = /** @type {HTMLElement} */ (document.getElementById('folha-erro')); p.textContent = texto; p.hidden = false;
+  const c = nome ? /** @type {HTMLElement|null} */ (dlg.querySelector(`[name="${nome}"]`)) : null;
+  const caixa = c?.closest('label,fieldset');
+  if (caixa) { caixa.classList.add('erro'); setTimeout(() => caixa.classList.remove('erro'), 700); }
+  c?.focus();
+  return false;
+}
+dlgForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const botao = /** @type {HTMLButtonElement|null} */ (ev.submitter)?.value || 'ok';
+  if ((await folhaOk(new FormData(dlgForm), botao)) !== false) fecharFolha();
+});
+dlg.addEventListener('click', (ev) => {
+  const t = /** @type {HTMLElement} */ (ev.target);
+  if (t === dlg) return fecharFolha(); // toque fora da folha
+  if (t.closest('a[href]')) return fecharFolha(); // um link dentro da folha leva para outra tela
+  const b = t.closest('button'); if (!b) return;
+  if (b.hasAttribute('data-fechar')) return fecharFolha();
+  const qual = b.getAttribute('data-dia');
+  if (qual) { const i = /** @type {HTMLInputElement|null} */ (dlg.querySelector('input[name="dia"]')); if (i) i.value = qual === 'ontem' ? somarDias(HOJE, -1) : HOJE; marcarDias(); }
+});
+dlg.addEventListener('change', (ev) => {
+  const t = /** @type {HTMLInputElement} */ (ev.target);
+  if (t.name === 'dia') marcarDias();
+  if (t.name === 'tipo') {
+    const caixa = document.getElementById('f-cats'); if (caixa) caixa.innerHTML = chipsAssunto(t.value);
+    for (const x of dlg.querySelectorAll('.so-saida')) /** @type {HTMLElement} */ (x).hidden = t.value !== 'saida';
+  }
+  if (t.name === 'pago') { const pc = /** @type {HTMLElement|null} */ (dlg.querySelector('.f-parc')); if (pc) pc.hidden = t.value === 'conta'; }
+  if (t.name === 'categoria') { const n = /** @type {HTMLInputElement|null} */ (dlg.querySelector('input[name="catNova"]')); if (n) n.value = ''; }
+});
+dlg.addEventListener('input', (ev) => {
+  const t = /** @type {HTMLInputElement} */ (ev.target);
+  if (t.name === 'catNova' && t.value) for (const x of dlg.querySelectorAll('input[name="categoria"]')) /** @type {HTMLInputElement} */ (x).checked = false;
+});
+function marcarDias() {
+  const v = /** @type {HTMLInputElement|null} */ (dlg.querySelector('input[name="dia"]'))?.value;
+  for (const b of dlg.querySelectorAll('[data-dia]')) b.classList.toggle('on', v === (b.getAttribute('data-dia') === 'ontem' ? somarDias(HOJE, -1) : HOJE));
+}
+
+/** Escolha em botão (rádio com cara de botão). @param {string} n @param {string} v @param {string} t @param {boolean} on */
+const opcao = (n, v, t, on) => `<label class="chip"><input type="radio" name="${n}" value="${esc(v)}"${on ? ' checked' : ''}>${esc(t)}</label>`;
+/** Valor para o campo: "12,50" (sem R$; nunca escondido, é o próprio campo). @param {number} [c] */
+const noCampo = (c) => (c ? fmt(c).replace(/^R\$\s?/, '') : '');
+/** O dia: Hoje, Ontem ou a data. @param {string} dia @param {string} [legenda] */
+const campoDia = (dia, legenda = 'Quando') => `<fieldset class="f-grupo"><legend>${legenda}</legend><div class="chips f-dias">
+  <button type="button" class="chip" data-dia="hoje">Hoje</button><button type="button" class="chip" data-dia="ontem">Ontem</button>
+  <input class="f-in f-data" type="date" name="dia" value="${dia}" max="${HOJE}" aria-label="Outro dia"></div></fieldset>`;
+/** De quem (só quando a casa tem pessoas). @param {string} atual @param {string} [legenda] */
+const campoQuem = (atual, legenda = 'De quem') => (estTodo.membros.length ? `<fieldset class="f-grupo"><legend>${legenda}</legend><div class="chips">${[...estTodo.membros.map((m) => [m.id, m.nome]), ['casa', 'Da casa']].map(([v, t]) => opcao('quem', v, t, atual === v)).join('')}</div></fieldset>` : '');
+/** @param {FormData} d */
+const quemDaFolha = (d) => { const q = String(d.get('quem') ?? 'casa'); return estTodo.membros.some((m) => m.id === q) ? q : undefined; };
+/** @param {FormData} d */
+const diaDaFolha = (d) => { const v = String(d.get('dia') ?? ''); return /^\d{4}-\d{2}-\d{2}$/.test(v) && v <= HOJE ? v : null; };
+/** Os assuntos que a pessoa mais usa (120 dias), para um toque. Sem histórico, os comuns. @param {string} tipo */
+function assuntosDe(tipo) {
+  const desde = somarDias(HOJE, -120); const n = new Map();
+  for (const l of estTodo.lancamentos) if (l.tipo === tipo && l.categoria && (l.natureza ?? 'consumo') === 'consumo' && !l.fixa && l.dia >= desde) n.set(l.categoria, (n.get(l.categoria) ?? 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1]).map(([c]) => /** @type {string} */ (c));
+}
+/** @param {string} tipo @param {string} [atual] */
+function chipsAssunto(tipo, atual) {
+  let lista = assuntosDe(tipo).slice(0, 8);
+  if (!lista.length) lista = tipo === 'entrada' ? ['Salário', 'Trabalho', 'Venda', 'Presente'] : ['Mercado', 'Alimentação', 'Transporte', 'Moradia', 'Saúde', 'Lazer'];
+  if (atual && !lista.includes(atual)) lista = [atual, ...lista];
+  return lista.map((c) => opcao('categoria', c, c, c === atual)).join('');
+}
+const peNovo = (/** @type {string} */ ok) => `<button class="b-prim" type="submit" value="ok">${ok}</button><button class="b-sec" type="button" data-fechar>Cancelar</button>`;
+const peEditar = (/** @type {string} */ ok, /** @type {string} */ apagar) => `<button class="b-prim" type="submit" value="ok">${ok}</button><button class="b-sec perigo" type="submit" value="apagar">${apagar}</button>`;
+
+/** Anotar (sem l) ou corrigir (com l). @param {import('../nucleo/calculo.js').Lancamento} [l] */
+function folhaLanc(l) {
+  if (l && (l.emprestimo || (l.natureza ?? 'consumo') !== 'consumo')) {
+    return abrirFolha('Registro', `<p class="f-texto"><b>${esc(descricao(l))}</b> · ${formatar(l.valor)} · ${comAno(l.dia)}</p>
+      <p class="f-texto">${l.emprestimo ? 'Este registro é de um empréstimo. Para mudar, abra a pessoa em <a href="#/pessoas">Pessoas</a>.' : 'Este registro o Prumo fez sozinho (caixinha, fatura ou acerto com o banco). Para mudar, apague e anote de novo.'}</p>`,
+    l.emprestimo ? '<button class="b-prim" type="button" data-fechar>Entendi</button>' : peEditar('Fechar', 'Apagar'),
+    async (_d, b) => { if (b === 'apagar') await gravar(A.apagar(cx, 'lancamento', l.id), 'Registro apagado', () => A.restaurar(cx, 'lancamento', l.id)); });
+  }
+  const fixa = l?.fixa ? estTodo.fixas.find((f) => f.id === l.fixa) ?? { nome: l.categoria ?? 'Conta' } : null;
+  const tipo = l?.tipo ?? 'saida';
+  const todos = [...new Set(estTodo.lancamentos.map((x) => x.categoria).filter(Boolean))].sort();
+  const corpo = `${fixa ? `<p class="f-texto">Pagamento da conta <b>${esc(fixa.nome)}</b>.</p>`
+      : `<div class="seg" role="radiogroup" aria-label="Saiu ou entrou">${opcao('tipo', 'saida', 'Saiu', tipo === 'saida')}${opcao('tipo', 'entrada', 'Entrou', tipo === 'entrada')}</div>`}
+    <label class="f-valor"><span>R$</span><input name="valor" inputmode="decimal" placeholder="0,00" value="${noCampo(l?.valor)}" aria-label="Valor" data-foco></label>
+    ${fixa ? '' : `<fieldset class="f-grupo"><legend>Assunto</legend><div class="chips" id="f-cats">${chipsAssunto(tipo, l?.categoria)}</div>
+      <input class="f-in" name="catNova" list="f-catlist" maxlength="40" placeholder="Outro assunto" aria-label="Outro assunto"><datalist id="f-catlist">${todos.map((c) => `<option value="${esc(c)}">`).join('')}</datalist></fieldset>`}
+    <label class="f-campo"><span>O que foi <small>(se quiser)</small></span><input class="f-in" name="nota" maxlength="120" value="${esc(l?.nota ?? '')}" placeholder="Ex.: pão e leite"></label>
+    ${campoDia(l?.dia ?? HOJE)}
+    ${campoQuem(l ? quemDe(l) : (quemAgora() ?? 'casa'))}
+    ${estTodo.cartoes.length && !fixa ? `<fieldset class="f-grupo so-saida"${tipo === 'saida' ? '' : ' hidden'}><legend>Pago com</legend><div class="chips">${opcao('pago', 'conta', 'Dinheiro ou conta', !l?.cartao)}${estTodo.cartoes.map((c) => opcao('pago', c.id, c.nome, l?.cartao === c.id)).join('')}</div>
+      <label class="f-campo f-parc"${l?.cartao ? '' : ' hidden'}><span>Parcelas</span><select class="f-in" name="parcelas">${Array.from({ length: 12 }, (_, i) => i + 1).map((n) => `<option value="${n}"${(l?.parcelas ?? 1) === n ? ' selected' : ''}>${n === 1 ? 'À vista' : `${n}×`}</option>`).join('')}</select></label></fieldset>` : ''}`;
+  abrirFolha(l ? 'Corrigir registro' : 'Anotar', corpo, l ? peEditar('Salvar correção', 'Apagar') : peNovo('Anotar'), async (d, botao) => {
+    if (botao === 'apagar' && l) { await gravar(A.apagar(cx, 'lancamento', l.id), 'Registro apagado', () => A.restaurar(cx, 'lancamento', l.id)); return; }
+    const valor = lerValor(String(d.get('valor') ?? ''));
+    if (!valor || valor <= 0) return faltaNaFolha('Falta o valor. Exemplo: 12,50', 'valor');
+    const dia = diaDaFolha(d); if (!dia) return faltaNaFolha('Escolha um dia até hoje', 'dia');
+    const tipoN = /** @type {'entrada'|'saida'} */ (fixa ? 'saida' : String(d.get('tipo') ?? 'saida'));
+    const categoria = fixa ? undefined : (String(d.get('catNova') ?? '').trim() || String(d.get('categoria') ?? '')).slice(0, 40) || undefined;
+    const nota = String(d.get('nota') ?? '').trim().slice(0, 120) || undefined;
+    const quem = estTodo.membros.length ? quemDaFolha(d) : l?.quem ?? quemAgora() ?? undefined;
+    const pago = tipoN === 'saida' ? String(d.get('pago') ?? 'conta') : 'conta';
+    const cartao = pago !== 'conta' && estTodo.cartoes.some((c) => c.id === pago) ? pago : undefined;
+    const parcelas = cartao ? Number(d.get('parcelas') ?? 1) : 1;
+    if (!l) {
+      const quando2 = dia === HOJE ? '' : ` em ${comAno(dia)}`;
+      await gravar(A.lancar(cx, { tipo: tipoN, valor, dia, categoria, nota, cartao, parcelas: parcelas > 1 ? parcelas : undefined, quem: quem ?? undefined }),
+        `${tipoN === 'entrada' ? 'Entrada' : 'Gasto'} de ${formatar(valor)} anotado${quando2}`);
+      return;
+    }
+    /** @type {Record<string, unknown>} */
+    const novo = fixa ? { valor, dia, nota: nota ?? null, quem: quem ?? null }
+      : { tipo: tipoN, valor, dia, categoria: categoria ?? null, nota: nota ?? null, quem: quem ?? null, cartao: cartao ?? null, parcelas: parcelas > 1 ? parcelas : null };
+    const antes = Object.fromEntries(Object.keys(novo).map((k) => [k, /** @type {any} */ (l)[k] ?? null]));
+    if (Object.keys(novo).every((k) => novo[k] === antes[k])) return;
+    await gravar(A.mudar(cx, 'lancamento', l.id, novo), 'Registro corrigido', () => A.mudar(cx, 'lancamento', l.id, antes));
+  });
+}
+
+/** Conta fixa nova (sem f) ou mudar uma. @param {any} [f] */
+function folhaFixa(f) {
+  const quem = f?.quem && estTodo.membros.some((m) => m.id === f.quem) ? f.quem : 'casa';
+  const corpo = `<label class="f-campo"><span>Nome da conta</span><input class="f-in" name="nome" maxlength="40" value="${esc(f?.nome ?? '')}" placeholder="Ex.: Aluguel, Luz, Internet" data-foco></label>
+    <label class="f-valor"><span>R$</span><input name="valor" inputmode="decimal" placeholder="0,00" value="${noCampo(f?.valor)}" aria-label="Valor por mês"></label>
+    <label class="f-campo"><span>Vence todo dia</span><input class="f-in f-curto" name="dia" inputmode="numeric" maxlength="2" value="${f?.diaVence ?? ''}" placeholder="10" aria-label="Dia do vencimento"></label>
+    ${campoQuem(quem, 'De quem é a conta')}
+    <p class="f-texto f-dica">${f ? 'O valor novo vale daqui para a frente. O que já foi pago fica como está.' : 'Entra no "Falta pagar" e já sai do que sobrou no mês, antes de você pagar.'}</p>`;
+  abrirFolha(f ? 'Mudar conta fixa' : 'Nova conta fixa', corpo, f ? peEditar('Salvar', 'Apagar conta') : peNovo('Adicionar conta'), async (d, botao) => {
+    if (botao === 'apagar' && f) { await gravar(A.apagar(cx, 'fixa', f.id), `Conta ${f.nome} apagada. Os pagamentos antigos ficam no histórico`, () => A.restaurar(cx, 'fixa', f.id)); return; }
+    const nome = String(d.get('nome') ?? '').trim().slice(0, 40);
+    if (!nome) return faltaNaFolha('Falta o nome da conta', 'nome');
+    const valor = lerValor(String(d.get('valor') ?? ''));
+    if (!valor || valor <= 0) return faltaNaFolha('Falta o valor por mês', 'valor');
+    const dia = Number(d.get('dia'));
+    if (!Number.isInteger(dia) || dia < 1 || dia > 31) return faltaNaFolha('O dia do vencimento vai de 1 a 31', 'dia');
+    const q = quemDaFolha(d);
+    if (!f) { await gravar(A.fixa(cx, { nome, valor, diaVence: dia, quem: q }), `Conta ${nome} adicionada: ${formatar(valor)} todo dia ${dia}`); return; }
+    const novo = { nome, valor, diaVence: dia, quem: q ?? null };
+    const antes = { nome: f.nome, valor: f.valor, diaVence: f.diaVence, quem: f.quem ?? null };
+    if (novo.nome === antes.nome && novo.valor === antes.valor && novo.diaVence === antes.diaVence && novo.quem === antes.quem) return;
+    await gravar(A.mudar(cx, 'fixa', f.id, novo), `Conta ${nome} mudada`, () => A.mudar(cx, 'fixa', f.id, antes));
+  });
+}
+
+/** O movimento de dinheiro que nasceu junto com o empréstimo (a saída de "emprestei", a entrada de "peguei"). @param {any} e */
+const movDoEmp = (e) => estTodo.lancamentos.find((l) => l.emprestimo === e.id && l.dia === e.dia && l.tipo === (e.direcao === 'emprestei' ? 'saida' : 'entrada'));
+/** Emprestei / peguei (novo) ou mudar um. @param {'emprestei'|'peguei'} dir @param {any} [e] */
+function folhaEmp(dir, e) {
+  const eu = dir === 'emprestei';
+  const nomes = [...new Set(estTodo.emprestimos.map((x) => x.pessoa))].sort();
+  const corpo = `<label class="f-campo"><span>${eu ? 'Para quem' : 'De quem'}</span><input class="f-in" name="pessoa" list="f-pessoas" maxlength="40" value="${esc(e?.pessoa ?? '')}" placeholder="Nome da pessoa" data-foco><datalist id="f-pessoas">${nomes.map((n) => `<option value="${esc(n)}">`).join('')}</datalist></label>
+    <label class="f-valor"><span>R$</span><input name="valor" inputmode="decimal" placeholder="0,00" value="${noCampo(e?.valor)}" aria-label="Valor"></label>
+    ${e ? '' : campoDia(HOJE)}
+    <label class="f-campo"><span>Combinado para <small>(se tiver data)</small></span><input class="f-in f-data" type="date" name="prometido" value="${e?.prometidoPara ?? ''}" aria-label="Data combinada para devolver"></label>
+    ${e ? '' : campoQuem(quemAgora() ?? 'casa', eu ? 'Saiu do dinheiro de' : 'Entrou no dinheiro de')}
+    <p class="f-texto f-dica">${eu ? 'Sai do que sobrou hoje, mas não come o limite do dia: é dinheiro que deve voltar. Quando voltar, entra.' : 'Entra no que sobrou, e o que falta devolver conta como conta a pagar.'}</p>`;
+  abrirFolha(e ? `Mudar: ${e.pessoa}` : eu ? 'Emprestei' : 'Peguei emprestado', corpo, e ? peEditar('Salvar', 'Apagar empréstimo') : peNovo('Anotar'), async (d, botao) => {
+    const todosLancs = e ? estTodo.lancamentos.filter((l) => l.emprestimo === e.id) : [];
+    if (botao === 'apagar' && e) {
+      await gravar([...A.apagar(cx, 'emprestimo', e.id), ...todosLancs.flatMap((l) => A.apagar(cx, 'lancamento', l.id))], `Empréstimo de ${e.pessoa} apagado`,
+        () => [...A.restaurar(cx, 'emprestimo', e.id), ...todosLancs.flatMap((l) => A.restaurar(cx, 'lancamento', l.id))]);
+      return;
+    }
+    const pessoa = String(d.get('pessoa') ?? '').trim().slice(0, 40);
+    if (!pessoa) return faltaNaFolha('Falta o nome da pessoa', 'pessoa');
+    const valor = lerValor(String(d.get('valor') ?? ''));
+    if (!valor || valor <= 0) return faltaNaFolha('Falta o valor', 'valor');
+    const prom = String(d.get('prometido') ?? '');
+    const prometidoPara = /^\d{4}-\d{2}-\d{2}$/.test(prom) ? prom : undefined;
+    if (!e) {
+      const dia = diaDaFolha(d); if (!dia) return faltaNaFolha('Escolha um dia até hoje', 'dia');
+      await gravar(A.emprestimo(cx, { direcao: dir, pessoa, valor, dia, prometidoPara, quem: estTodo.membros.length ? quemDaFolha(d) : quemAgora() }),
+        eu ? `Emprestei ${formatar(valor)} para ${pessoa}` : `Peguei ${formatar(valor)} com ${pessoa}`);
+      return;
+    }
+    const devolvido = e.valor - faltaDoEmprestimo(e, estTodo.lancamentos);
+    if (valor < devolvido) return faltaNaFolha(`Já voltaram ${formatar(devolvido)}: o valor não pode ser menor`, 'valor');
+    const mov = movDoEmp(e);
+    const novo = { pessoa, valor, prometidoPara: prometidoPara ?? null };
+    const antes = { pessoa: e.pessoa, valor: e.valor, prometidoPara: e.prometidoPara ?? null };
+    if (novo.pessoa === antes.pessoa && novo.valor === antes.valor && novo.prometidoPara === antes.prometidoPara) return;
+    await gravar([...A.mudar(cx, 'emprestimo', e.id, novo), ...(mov && valor !== e.valor ? A.mudar(cx, 'lancamento', mov.id, { valor }) : [])], `Empréstimo de ${pessoa} mudado`,
+      () => [...A.mudar(cx, 'emprestimo', e.id, antes), ...(mov && valor !== e.valor ? A.mudar(cx, 'lancamento', mov.id, { valor: e.valor }) : [])]);
+  });
+}
+/** Recebi (de quem me devia) ou devolvi (a quem eu devia), parcial ou tudo. @param {any} e */
+function folhaDevolucao(e) {
+  const eu = e.direcao === 'emprestei';
+  const falta = faltaDoEmprestimo(e, estTodo.lancamentos);
+  const corpo = `<p class="f-texto">${eu ? `${esc(e.pessoa)} ainda te deve` : `Você ainda deve a ${esc(e.pessoa)}`} <b>${formatar(falta)}</b>. Se foi só uma parte, mude o valor.</p>
+    <label class="f-valor"><span>R$</span><input name="valor" inputmode="decimal" value="${noCampo(falta)}" aria-label="Valor" data-foco></label>
+    ${campoDia(HOJE)}`;
+  abrirFolha(eu ? `Recebi de ${e.pessoa}` : `Devolvi para ${e.pessoa}`, corpo, peNovo('Anotar'), async (d) => {
+    const valor = lerValor(String(d.get('valor') ?? ''));
+    if (!valor || valor <= 0) return faltaNaFolha('Falta o valor', 'valor');
+    if (valor > falta) return faltaNaFolha(`Falta só ${formatar(falta)}`, 'valor');
+    const dia = diaDaFolha(d); if (!dia) return faltaNaFolha('Escolha um dia até hoje', 'dia');
+    await gravar(A.devolucao(cx, { id: e.id, direcao: e.direcao, quem: e.quem }, { valor, dia }),
+      eu ? `${e.pessoa} devolveu ${formatar(valor)}${valor === falta ? '. Quitado' : ''}` : `Você devolveu ${formatar(valor)} para ${e.pessoa}${valor === falta ? '. Quitado' : ''}`);
+  });
+}
+
+/* O botão + (barra de baixo no celular, topo da lateral no PC) e o olho do topo. */
+document.getElementById('mais')?.addEventListener('click', () => folhaLanc());
+const botaoOlho = /** @type {HTMLElement} */ (document.getElementById('olho'));
+/** @param {boolean} sim */
+async function esconder(sim) {
+  OCULTO = sim; localStorage.setItem('prumo.oculto', sim ? '1' : '0');
+  botaoOlho.setAttribute('aria-pressed', String(sim)); botaoOlho.setAttribute('aria-label', sim ? 'Mostrar os valores' : 'Esconder os valores');
+  await desenhar();
+}
+botaoOlho.addEventListener('click', () => esconder(!OCULTO));
+botaoOlho.setAttribute('aria-pressed', String(OCULTO));
+/* No celular (e fora do Histórico no PC), tocar num registro abre a folha de corrigir. No Histórico do PC, o toque mostra o detalhe ao lado. */
+const estreito = matchMedia('(max-width: 860px)');
+app.addEventListener('click', (ev) => {
+  const a = /** @type {HTMLElement} */ (ev.target).closest('a[data-lanc]');
+  if (!a || (rota().nome === 'historico' && !estreito.matches)) return;
+  const l = estTodo.lancamentos.find((x) => x.id === a.getAttribute('data-lanc'));
+  if (!l) return;
+  ev.preventDefault(); ev.stopImmediatePropagation(); folhaLanc(l);
+}, true);
 
 /* ───────────── gravar + desfazer ───────────── */
 const aviso = /** @type {HTMLElement} */ (document.getElementById('aviso'));

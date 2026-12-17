@@ -408,3 +408,79 @@ kbd { font: 600 11px/1 "Segoe UI", system-ui, sans-serif; padding: 4px 6px; bord
   .ferramentas { flex-wrap: wrap; }
   .ferramentas .busca { flex: 1 1 100%; max-width: none; }
 }
+
+/* ───── Lote A (17/12): o botão +, a folha de anotar e corrigir, Ajustes ───── */
+.mais-nav { background: var(--heroi); color: #FFF; font-weight: 600; justify-content: center; margin: 0 0 12px; box-shadow: var(--heroi-sombra); }
+.mais-nav svg { stroke-width: 2.4; }
+.mais-nav:hover { background: var(--heroi); color: #FFF; filter: brightness(1.07); }
+.icone-barra { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; color: var(--tinta-2); flex: none; }
+.icone-barra:hover { background: var(--sup); color: var(--tinta); }
+.icone-barra svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.icone-barra[aria-pressed="true"] { color: var(--marca); background: var(--marca-suave); }
+.barra .data + .icone-barra { margin-left: -8px; }
+
+.folha { margin: auto; border: 0; padding: 0; width: min(520px, calc(100% - 24px)); max-width: none; max-height: min(90vh, 800px); border-radius: var(--r); background: var(--sup); color: var(--tinta); box-shadow: 0 24px 60px rgba(0, 0, 0, .3); }
+.folha::backdrop { background: rgba(24, 16, 12, .5); }
+.folha form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 18px 20px 18px; }
+.folha-topo { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.folha-topo h2 { font-size: 20px; }
+.folha-x { width: 40px; height: 40px; border-radius: 99px; font-size: 26px; line-height: 1; color: var(--tinta-2); }
+.folha-x:hover { background: var(--fundo); }
+.folha-corpo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.folha .chips { flex-wrap: wrap; }
+.folha .chip { position: relative; min-height: 40px; display: inline-flex; align-items: center; cursor: pointer; font-size: 14.5px; }
+.folha .chip input { position: absolute; opacity: 0; pointer-events: none; }
+.folha .chip:has(input:checked), .folha .chip.on { background: var(--tinta); color: var(--fundo); border-color: var(--tinta); }
+.folha .chip:has(input:focus-visible), .folha .chip:focus-visible { outline: 2px solid var(--marca); outline-offset: 2px; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 12px; background: var(--fundo); }
+.folha .seg .chip { justify-content: center; border: 0; background: transparent; font-weight: 600; font-size: 15px; }
+.folha .seg .chip:has(input[value="saida"]:checked) { background: var(--sup); color: var(--tinta); box-shadow: var(--sombra); }
+.folha .seg .chip:has(input[value="entrada"]:checked) { background: var(--sup); color: var(--apoio); box-shadow: var(--sombra); }
+.f-valor { display: flex; align-items: baseline; gap: 8px; padding: 2px 2px 6px; border-bottom: 2px solid var(--borda-2); }
+.f-valor:focus-within { border-color: var(--marca); }
+.f-valor span { font-family: var(--num); font-size: 22px; color: var(--tinta-3); }
+.f-valor input { flex: 1; width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; font-family: var(--num); font-size: 40px; font-weight: 700; color: var(--tinta); }
+.f-valor input::placeholder { color: var(--borda-2); }
+.f-grupo { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; min-width: 0; }
+.f-grupo legend, .f-campo > span { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--tinta-2); }
+.f-campo > span { margin-bottom: 0; }
+.f-campo > span small, .f-grupo legend small { font-weight: 400; color: var(--tinta-3); }
+.f-campo { display: grid; gap: 6px; }
+.f-in { width: 100%; height: 44px; padding: 0 12px; border: 1px solid var(--borda-2); border-radius: 9px; background: var(--sup); color: var(--tinta); font: inherit; font-size: 16px; min-width: 0; }
+.f-in:focus { outline: 0; border-color: var(--marca); box-shadow: 0 0 0 3px var(--marca-suave); }
+.f-data { height: 40px; }
+.f-dias .f-data { width: auto; flex: 1 1 140px; }
+.f-curto { width: 96px; }
+.f-texto { margin: 0; color: var(--tinta-2); line-height: 1.5; }
+.f-texto a { color: var(--marca-forte); font-weight: 600; text-decoration: underline; }
+.f-dica { font-size: 13.5px; }
+.f-erro { margin: 0; color: var(--atencao); font-weight: 600; }
+.folha .erro { animation: tremer .3s; }
+.folha .erro .f-in, .folha .erro.f-valor { border-color: var(--atencao); }
+.folha-pe { display: flex; gap: 10px; padding-top: 2px; }
+.folha-pe .b-prim, .folha-pe .b-sec { min-height: 48px; padding: 0 20px; font-size: 15px; }
+.folha-pe .b-prim { flex: 1; }
+.b-sec.perigo { color: var(--atencao); }
+
+.ultimos { margin-top: 16px; }
+.lista-ult .lanc { margin: 0 -8px; }
+.t-nome-b { display: flex; align-items: center; gap: 10px; text-align: left; cursor: pointer; }
+.t-nome-b b { text-decoration: underline; text-decoration-color: var(--borda-2); text-underline-offset: 4px; }
+.t-nome-b:hover b { text-decoration-color: var(--marca); }
+.b-largo { width: 100%; margin: 2px 0 12px; text-align: center; min-height: 42px; }
+.a-sub { font-size: 15px; margin: 18px 0 0; }
+.grade-dados .chips { flex-wrap: wrap; }
+
+@media (max-width: 860px) {
+  .lateral > [data-r="inicio"] { order: 1; } .lateral > [data-r="painel"] { order: 2; } .lateral > .mais-nav { order: 3; }
+  .lateral > [data-r="historico"] { order: 4; } .lateral > [data-r="contas"] { order: 5; } .lateral > [data-r="pessoas"] { order: 6; }
+  .mais-nav { margin: 0; background: transparent; box-shadow: none; color: var(--lat-tinta); }
+  .mais-nav:hover { background: transparent; }
+  .mais-nav svg { width: 46px; height: 46px; padding: 11px; margin-top: -20px; border-radius: 99px; background: var(--heroi); stroke: #FFF; box-shadow: var(--heroi-sombra); }
+  .so-pc-f { display: none; }
+  .barra { gap: 8px; }
+  .anotar { min-width: 0; }
+  .icone-barra { width: 38px; }
+  .folha { width: 100%; margin: auto 0 0; border-radius: 18px 18px 0 0; max-height: 92vh; }
+  .folha form { padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+}
